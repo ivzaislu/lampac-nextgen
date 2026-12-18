@@ -109,12 +109,209 @@ public sealed partial class ModuleStore(LampacConfig config)
         }
     }
 
-    public ModuleWriteResult Write(string module, string file, string content)
+    public ModuleCreateResult Create(string module, string template, bool enable)
+    {
+        RequireWrite();
+
+        if (!ModuleNamePattern().IsMatch(module))
+        {
+            throw new McpException("module name is invalid; use 1-80 characters of A-Z a-z 0-9 . _ -");
+        }
+
+        var root = ModuleDirectory();
+        var target = Path.Combine(root, module);
+        if (Directory.Exists(target) || ResolveModuleDirectory(root, module) is not null)
+        {
+            throw new McpException($"module \"{module}\" already exists");
+        }
+
+        var files = ModuleTemplates.Files(template);
+        var rendered = new List<(string File, string Content)>();
+        foreach (var file in files)
+        {
+            rendered.Add((file, ModuleTemplates.Render(module, ModuleTemplates.Read(template, file))));
+        }
+
+        Directory.CreateDirectory(target);
+        foreach (var (file, content) in rendered)
+        {
+            var path = Path.Combine(target, file);
+            File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(path,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            }
+        }
+
+        // honor the requested enable flag in the freshly written manifest
+        var manifestPath = Path.Combine(target, "manifest.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject
+            ?? throw new McpException("template manifest.json is not a JSON object");
+        manifest["enable"] = enable;
+        WriteManifest(manifestPath, manifest);
+
+        return new ModuleCreateResult(module, template, files, enable, true);
+    }
+
+    public ModuleValidateResult Validate(string module)
+    {
+        var root = ModuleDirectory();
+        var directory = ResolveModuleDirectory(root, module)
+            ?? throw new McpException($"module \"{module}\" does not exist");
+
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        var missing = new List<string>();
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+
+        var manifestPath = Path.Combine(directory, "manifest.json");
+        if (!File.Exists(manifestPath))
+        {
+            errors.Add("manifest.json is missing");
+        }
+        else
+        {
+            JsonObject? manifest = null;
+            try
+            {
+                manifest = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject;
+            }
+            catch (JsonException exception)
+            {
+                errors.Add($"manifest.json is not valid JSON: {exception.Message}");
+            }
+
+            if (manifest is null && errors.Count == 0)
+            {
+                errors.Add("manifest.json is not a JSON object");
+            }
+
+            if (manifest is not null)
+            {
+                if (manifest["enable"] is not JsonValue enableValue || !enableValue.TryGetValue<bool>(out _))
+                {
+                    warnings.Add("manifest.json has no boolean \"enable\" field");
+                }
+
+                if (manifest["dynamic"] is not JsonValue dynamicValue || !dynamicValue.TryGetValue<bool>(out _))
+                {
+                    warnings.Add("manifest.json has no boolean \"dynamic\" field");
+                }
+
+                if (manifest["tree"] is not JsonArray tree)
+                {
+                    errors.Add("manifest.json has no \"tree\" array");
+                }
+                else
+                {
+                    foreach (var node in tree)
+                    {
+                        if (node is not JsonValue treeValue || !treeValue.TryGetValue<string>(out var entry))
+                        {
+                            errors.Add("manifest.json \"tree\" contains a non-string entry");
+                            continue;
+                        }
+
+                        listed.Add(entry);
+                        if (!File.Exists(Path.Combine(directory, entry)))
+                        {
+                            missing.Add(entry);
+                        }
+                    }
+                }
+            }
+        }
+
+        var unlisted = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(directory, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (!listed.Contains(relative))
+            {
+                unlisted.Add(relative);
+            }
+        }
+
+        if (unlisted.Count > 0)
+        {
+            warnings.Add("C# files not listed in the manifest tree are not compiled: " + string.Join(", ", unlisted));
+        }
+
+        return new ModuleValidateResult(module, errors.Count == 0, missing, unlisted, errors, warnings);
+    }
+
+    public OkResult SetEnabled(string module, bool enabled)
+    {
+        RequireWrite();
+
+        var root = ModuleDirectory();
+        var directory = ResolveModuleDirectory(root, module)
+            ?? throw new McpException($"module \"{module}\" does not exist");
+
+        var manifestPath = Path.Combine(directory, "manifest.json");
+        if (!File.Exists(manifestPath))
+        {
+            throw new McpException("module has no manifest.json to toggle");
+        }
+
+        JsonObject manifest;
+        try
+        {
+            manifest = JsonNode.Parse(File.ReadAllText(manifestPath)) as JsonObject
+                ?? throw new JsonException("manifest.json is not a JSON object");
+        }
+        catch (JsonException exception)
+        {
+            throw new McpException($"manifest.json is not valid JSON: {exception.Message}");
+        }
+
+        manifest["enable"] = enabled;
+        WriteManifest(manifestPath, manifest);
+        return new OkResult(true, true);
+    }
+
+    private static void WriteManifest(string path, JsonObject manifest)
+    {
+        var backup = path + ".bak-mcp";
+        if (File.Exists(path))
+        {
+            File.Copy(path, backup, overwrite: true);
+        }
+
+        var content = manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var temporary = path + ".tmp-mcp";
+        try
+        {
+            File.WriteAllText(temporary, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temporary,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
+    }
+
+    private void RequireWrite()
     {
         if (!config.AllowWrite)
         {
             throw new McpException("write operations are disabled; set LAMPAC_MCP_ALLOW_WRITE=1 explicitly");
         }
+    }
+
+    public ModuleWriteResult Write(string module, string file, string content)
+    {
+        RequireWrite();
 
         var path = ResolveModuleFile(module, file);
         var info = new FileInfo(path);

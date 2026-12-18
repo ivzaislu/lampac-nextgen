@@ -87,6 +87,142 @@ public sealed partial class LampacTools
         [Description("New file content")] string content) =>
         modules.Write(module, file, content);
 
+    [McpServerTool(Name = "lampac_module_create", UseStructuredContent = true)]
+    [Description("Scaffold a new module from an embedded Lampac template (write access required). " +
+                "Templates mirror official module layouts: online = VOD provider " +
+                "(BaseOnlineController + IModuleOnline, like Modules/OnlineRUS providers), " +
+                "service = utility module (IModuleLoaded + custom routes, like LogUserRequest-Lite). " +
+                "Created disabled by default; fill in the sources with lampac_module_write, " +
+                "check with lampac_module_validate, then activate with lampac_module_activate.")]
+    public ModuleCreateResult ModuleCreate(
+        [Description("New module directory name (1-80 characters of A-Z a-z 0-9 . _ -)")] string module,
+        [Description("Template name: online (VOD provider) or service (utility module); default online")] string template = "online",
+        [Description("Write the manifest with enable=true; keep the default false until the module is ready")] bool enable = false) =>
+        modules.Create(module, template, enable);
+
+    [McpServerTool(Name = "lampac_module_validate", UseStructuredContent = true)]
+    [Description("Check a module's manifest.json and file tree: JSON errors, missing tree files, " +
+                "C# files not listed in the tree (they will not be compiled). Does not compile code.")]
+    public ModuleValidateResult ModuleValidate(
+        [Description("Module directory name")] string module) =>
+        modules.Validate(module);
+
+    [McpServerTool(Name = "lampac_module_enable", UseStructuredContent = true)]
+    [Description("Toggle the enable flag in a module's manifest.json (write access required). " +
+                "The change only takes effect after a restart; use lampac_module_activate for " +
+                "a safe enable-with-verify-and-rollback.")]
+    public OkResult ModuleEnable(
+        [Description("Module directory name")] string module,
+        [Description("true to enable, false to disable; default true")] bool enabled = true) =>
+        modules.SetEnabled(module, enabled);
+
+    [McpServerTool(Name = "lampac_module_activate", UseStructuredContent = true)]
+    [Description("Enable a module, run the safe restart and verify Lampac health; if the service " +
+                "does not come back healthy the module is disabled again and Lampac is restarted " +
+                "(automatic rollback). Requires write and restart permissions. A restart is refused " +
+                "while viewers are actively streaming; the module then stays enabled but unloaded.")]
+    public async Task<ModuleActivateResult> ModuleActivate(
+        [Description("Module directory name")] string module,
+        [Description("Seconds to wait for Lampac health after the restart (default 30)")] int waitSeconds = 30,
+        CancellationToken cancellationToken = default)
+    {
+        if (!config.AllowWrite)
+        {
+            throw new McpException("write operations are disabled; set LAMPAC_MCP_ALLOW_WRITE=1 explicitly");
+        }
+
+        if (!config.AllowRestart)
+        {
+            throw new McpException("restart is disabled; set LAMPAC_MCP_ALLOW_RESTART=1 explicitly");
+        }
+
+        var validation = modules.Validate(module);
+        if (validation.Errors.Count != 0)
+        {
+            return new ModuleActivateResult(module, false, false, -1,
+                "manifest validation failed: " + string.Join("; ", validation.Errors));
+        }
+
+        modules.SetEnabled(module, true);
+
+        var restart = RunRestartScript();
+        var message = TailText(restart.StandardOutput + restart.StandardError, MaxRestartMessageChars);
+
+        // exit code 2: the script refused because viewers are streaming;
+        // nothing was restarted, so there is nothing to roll back.
+        if (restart.ExitCode == RestartRefusedExitCode)
+        {
+            return new ModuleActivateResult(module, false, false, restart.ExitCode,
+                "restart refused (viewers are actively streaming); module is enabled but not loaded yet: " + message);
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 5, 120));
+        while (true)
+        {
+            if (await ProbeAsync(config, cancellationToken))
+            {
+                return new ModuleActivateResult(module, true, false, restart.ExitCode, message);
+            }
+
+            if (DateTime.UtcNow >= deadline)
+                break;
+
+            await Task.Delay(HealthPollInterval, cancellationToken);
+        }
+
+        // Lampac did not come back healthy: roll the module back and restart again.
+        modules.SetEnabled(module, false);
+        var rollback = RunRestartScript();
+        var rollbackMessage = TailText(rollback.StandardOutput + rollback.StandardError, MaxRestartMessageChars);
+        var recovered = await ProbeAsync(config, cancellationToken);
+
+        return new ModuleActivateResult(module, false, recovered, restart.ExitCode,
+            recovered
+                ? "module broke Lampac startup and was rolled back; service is healthy again: " + rollbackMessage
+                : "module broke Lampac startup, rollback did not restore health; manual intervention needed: " +
+                  message + " / " + rollbackMessage);
+    }
+
+    private const int RestartRefusedExitCode = 2;
+    private static readonly TimeSpan HealthPollInterval = TimeSpan.FromSeconds(2);
+
+    private ProcessResult RunRestartScript()
+    {
+        var script = Path.GetFullPath(config.RestartScript);
+        if (!File.Exists(script))
+        {
+            throw new McpException($"safe restart script is not installed: {script}");
+        }
+
+        try
+        {
+            return ProcessRunner.Run(script, [], standardInput: null, TimeSpan.FromSeconds(60));
+        }
+        catch (TimeoutException exception)
+        {
+            throw new McpException(exception.Message);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
+        {
+            throw new McpException($"run restart script: {exception.Message}");
+        }
+    }
+
+    /// <summary>Any HTTP response (even an error status) means Lampac is up.</summary>
+    private static async Task<bool> ProbeAsync(LampacConfig config, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+            await http.GetAsync(config.BaseUri, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     [McpServerTool(Name = "lampac_profiles_count", UseStructuredContent = true)]
     [Description("Return only the number of accsdb profiles, never their names or credentials.")]
     public async Task<ProfilesResult> Profiles(CancellationToken cancellationToken) =>

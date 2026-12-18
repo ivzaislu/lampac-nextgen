@@ -57,7 +57,7 @@ Role boundaries (detail on each role card):
 
 Stack notes: ASP.NET Core on .NET 10; VOD uses `BaseOnlineController` / `BaseENGController`; SISI uses `BaseSisiController` and YAML; media uses HTTP proxy, ffmpeg, and GStreamer; JacRed uses BencodeNET and MonoTorrent; admin auth is `[Authorization]` in `Core/Middlewares/Accsdb.cs`. Docker port 9118, dev compose 29118.
 
-`tools/lampac-mcp/` is a standalone admin-bridge tool with its own csproj and release build. Its `ModuleStore.cs` mirrors the module discovery rules of `Core/Startup.cs` — manifest-less directories are containers whose manifest-bearing subdirectories are modules — so keep it in sync whenever loader discovery changes.
+`tools/lampac-mcp/` is a standalone admin-bridge tool with its own csproj and release build. Its `ModuleStore.cs` mirrors the module discovery rules of `Core/Startup.cs` — manifest-less directories are containers whose manifest-bearing subdirectories are modules — so keep it in sync whenever loader discovery changes. Module skeletons for `lampac_module_create` live in `tools/lampac-mcp/templates/` (online = VOD provider, service = utility) and are embedded into the binary via `<EmbeddedResource>`; they are distilled from official modules, so refresh them when module patterns change.
 
 ## Task Routing Matrix
 

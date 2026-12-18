@@ -42,6 +42,28 @@ public sealed record ModuleWriteResult(
     [property: JsonPropertyName("backup")] string Backup,
     [property: JsonPropertyName("restart_required_for_cs")] bool RestartRequiredForCs);
 
+public sealed record ModuleCreateResult(
+    [property: JsonPropertyName("module")] string Module,
+    [property: JsonPropertyName("template")] string Template,
+    [property: JsonPropertyName("created_files")] IReadOnlyList<string> CreatedFiles,
+    [property: JsonPropertyName("enable")] bool Enable,
+    [property: JsonPropertyName("restart_required")] bool RestartRequired);
+
+public sealed record ModuleValidateResult(
+    [property: JsonPropertyName("module")] string Module,
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("missing_files")] IReadOnlyList<string> MissingFiles,
+    [property: JsonPropertyName("unlisted_files")] IReadOnlyList<string> UnlistedFiles,
+    [property: JsonPropertyName("errors")] IReadOnlyList<string> Errors,
+    [property: JsonPropertyName("warnings")] IReadOnlyList<string> Warnings);
+
+public sealed record ModuleActivateResult(
+    [property: JsonPropertyName("module")] string Module,
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("rolled_back")] bool RolledBack,
+    [property: JsonPropertyName("restart_exit_code")] int RestartExitCode,
+    [property: JsonPropertyName("message")] string Message);
+
 public sealed record ProfilesResult([property: JsonPropertyName("count")] int Count);
 
 public sealed record RestartResult(
