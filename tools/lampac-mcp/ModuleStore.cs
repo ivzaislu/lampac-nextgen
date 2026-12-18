@@ -31,6 +31,43 @@ public sealed partial class ModuleStore(LampacConfig config)
                 continue;
             }
 
+            if (!File.Exists(Path.Combine(directory, "manifest.json")))
+            {
+                // Lampac's loader treats a manifest-less directory as a container
+                // and compiles the manifest-bearing subdirectories inside it
+                // (Core/Startup.cs). Mirror that so nested modules such as
+                // lampac-modules/FanCDN.2.0 stay visible here.
+                foreach (var nested in Directory.EnumerateDirectories(directory).Order(StringComparer.Ordinal))
+                {
+                    var nestedInfo = new DirectoryInfo(nested);
+                    if (nestedInfo.LinkTarget is not null ||
+                        !ModuleNamePattern().IsMatch(nestedInfo.Name) ||
+                        !File.Exists(Path.Combine(nested, "manifest.json")))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var nestedManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(nested, "manifest.json"))) as JsonObject;
+                        var nestedEnabled = nestedManifest?["enable"] is JsonValue value &&
+                                            value.TryGetValue<bool>(out var flag) && flag;
+                        result.Add(new ModuleInfo(nestedInfo.Name, nestedEnabled));
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                    catch (JsonException)
+                    {
+                    }
+                }
+
+                continue;
+            }
+
             try
             {
                 var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(directory, "manifest.json"))) as JsonObject;
@@ -159,8 +196,8 @@ public sealed partial class ModuleStore(LampacConfig config)
         }
 
         var root = ModuleDirectory();
-        var moduleDirectory = Path.Combine(root, module);
-        if (!Directory.Exists(moduleDirectory))
+        var moduleDirectory = ResolveModuleDirectory(root, module);
+        if (moduleDirectory is null)
         {
             throw new McpException($"module \"{module}\" does not exist");
         }
@@ -185,6 +222,31 @@ public sealed partial class ModuleStore(LampacConfig config)
         }
 
         return realTarget;
+    }
+
+    /// <summary>
+    /// Locates a module directory the way Lampac's loader does: a direct child
+    /// of module/ first, then inside manifest-less container directories
+    /// (e.g. module/lampac-modules/FanCDN.2.0).
+    /// </summary>
+    private static string? ResolveModuleDirectory(string root, string module)
+    {
+        var direct = Path.Combine(root, module);
+        if (Directory.Exists(direct))
+        {
+            return direct;
+        }
+
+        foreach (var container in Directory.EnumerateDirectories(root))
+        {
+            var candidate = Path.Combine(container, module);
+            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "manifest.json")))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Resolves symlinks component by component, like realpath(3).</summary>
