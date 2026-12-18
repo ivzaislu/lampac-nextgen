@@ -16,7 +16,9 @@
 
   <ItemGroup>
     <!-- Module skeletons for lampac_module_create; loaded at runtime via
-         Assembly.GetManifestResourceStream (see ModuleTemplates.cs). -->
+         Assembly.GetManifestResourceStream (see ModuleTemplates.cs). They are
+         data, not bridge code, so they must stay out of the compilation. -->
+    <Compile Remove="templates/**" />
     <EmbeddedResource Include="templates\**\*" />
   </ItemGroup>
 
