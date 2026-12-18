@@ -44,6 +44,7 @@ Role boundaries (detail on each role card):
 | `lampac-online` | VOD plugin and one provider family | `lampac-online`, `lampac-repo`, `reference.md`; `lampac-modules` if the csproj is missing | `Online/`, `Modules/OnlineRUS`, `OnlinePaid`, `OnlineENG`, `OnlineUKR`, `OnlineGEO`, `OnlineAnime`, `OnlinePacks` | [role card](.agents/agents/lampac-online.md) |
 | `lampac-sisi` | 18+ plugin, one adult site, or one NextHUB yaml | `lampac-sisi`, `lampac-repo`, `lampac-modules` | `SISI/`, `Modules/Adult`, `Modules/NextHUB` | [role card](.agents/agents/lampac-sisi.md) |
 | `lampac-media` | Playback modules outside Core middleware | `lampac-media`, `lampac-repo`, `reference.md` | `Modules/Proxy`, `Transcoding`, `GStreamer`, `TorrServer`, `DLNA`, `Tracks` | [role card](.agents/agents/lampac-media.md) |
+| `lampac-mcp` | Live-instance operations via the admin bridge; the bridge itself | `lampac-mcp`, `lampac-repo` | `tools/lampac-mcp/` | [role card](.agents/agents/lampac-mcp.md) |
 | `lampac-jacred` | Torrent indexer API and one tracker | `lampac-jacred`, `lampac-repo`, `lampac-modules` | `Modules/JacRed` | [role card](.agents/agents/lampac-jacred.md) |
 | `lampac-music` | Music search, playlists, one audio provider, stream relay | `lampac-music`, `lampac-repo` | `Modules/Music` | [role card](.agents/agents/lampac-music.md) |
 | `lampac-sync` | Bookmarks, timecode, storage, joint watch, series notify | `lampac-sync`, `lampac-repo` | `Modules/Sync`, `WatchTogether`, `SeriesNotify` | [role card](.agents/agents/lampac-sync.md) |
@@ -57,7 +58,7 @@ Role boundaries (detail on each role card):
 
 Stack notes: ASP.NET Core on .NET 10; VOD uses `BaseOnlineController` / `BaseENGController`; SISI uses `BaseSisiController` and YAML; media uses HTTP proxy, ffmpeg, and GStreamer; JacRed uses BencodeNET and MonoTorrent; admin auth is `[Authorization]` in `Core/Middlewares/Accsdb.cs`. Docker port 9118, dev compose 29118.
 
-`tools/lampac-mcp/` is a standalone admin-bridge tool with its own csproj and release build. Its `ModuleStore.cs` mirrors the module discovery rules of `Core/Startup.cs` — manifest-less directories are containers whose manifest-bearing subdirectories are modules — so keep it in sync whenever loader discovery changes. Module skeletons for `lampac_module_create` live in `tools/lampac-mcp/templates/` (online = VOD provider, service = utility) and are embedded into the binary via `<EmbeddedResource>`; they are distilled from official modules, so refresh them when module patterns change.
+`tools/lampac-mcp/` is a standalone admin-bridge tool with its own csproj and release build. Its `ModuleStore.cs` mirrors the module discovery rules of `Core/Startup.cs` — manifest-less directories are containers whose manifest-bearing subdirectories are modules — so keep it in sync whenever loader discovery changes. Module skeletons for `lampac_module_create` live in `tools/lampac-mcp/templates/` (online = VOD provider, service = utility) and are embedded into the binary via `<EmbeddedResource>`; they are distilled from official modules, so refresh them when module patterns change. Working against a running server through the bridge is the `lampac-mcp` skill: `.agents/skills/lampac-mcp/SKILL.md`.
 
 ## Task Routing Matrix
 
@@ -65,6 +66,7 @@ Stack notes: ASP.NET Core on .NET 10; VOD uses `BaseOnlineController` / `BaseENG
 | --- | --- | --- | --- |
 | New module or plugin project | `lampac-modules` | Area agent for behavior (`lampac-online`, `lampac-sisi`, `lampac-media`, `lampac-jacred`, `lampac-music`, `lampac-sync`, `lampac-community`, `lampac-admin`, or `lampac-clients`) | `lampac-modules`, `lampac-repo`, then that area skill |
 | New VOD provider | `lampac-online` | none | `lampac-online`, `.agents/skills/lampac-online/reference.md`, `lampac-modules` only if the csproj is missing |
+| Operate a running Lampac server: deploy or update a module, live logs, plugins, restart | `lampac-mcp` | none | `lampac-mcp`, `lampac-repo` |
 | Refactor an API | Agent whose directory contains the controller | `lampac-shared` only if the public helper signature changes | That area skill and `lampac-repo` |
 | Security review of a diff | Agent that owns the touched directory | none | `lampac-repo` review pass. No exploit write-up |
 | Bug in one file | Agent that owns that file's directory | none | That skill |
@@ -90,6 +92,7 @@ No skill ships a `.py`, `.sh`, or `.cjs` helper. The metadata validator is `.age
 | `lampac-online` | `.agents/skills/lampac-online/SKILL.md` | Provider name and family | One provider diff | `lampac-repo`, `reference.md` in the same folder |
 | `lampac-sisi` | `.agents/skills/lampac-sisi/SKILL.md` | Adult module or NextHUB yaml | One site diff | `lampac-repo`, `lampac-modules` |
 | `lampac-media` | `.agents/skills/lampac-media/SKILL.md` | Playback path name | One module diff outside Core middleware | `lampac-repo`, `reference.md` in the same folder |
+| `lampac-mcp` | `.agents/skills/lampac-mcp/SKILL.md` | Live-server task or bridge change | Bridge diff and build, or a reported live outcome | `lampac-repo` |
 | `lampac-jacred` | `.agents/skills/lampac-jacred/SKILL.md` | Tracker or indexer route | Diff in `Modules/JacRed` | `lampac-repo`, `lampac-modules` |
 | `lampac-music` | `.agents/skills/lampac-music/SKILL.md` | `/music` route or provider folder | Diff in `Modules/Music` | `lampac-repo` |
 | `lampac-sync` | `.agents/skills/lampac-sync/SKILL.md` | Bookmark, timecode, storage, watch, or notify | One of those modules | `lampac-repo` |

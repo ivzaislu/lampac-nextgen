@@ -11,6 +11,7 @@ const roles = [
   "lampac-core",
   "lampac-deploy",
   "lampac-jacred",
+  "lampac-mcp",
   "lampac-media",
   "lampac-modules",
   "lampac-music",
