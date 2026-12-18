@@ -179,12 +179,29 @@ public sealed partial class LampacTools
         modules.SetEnabled(module, false);
         var rollback = RunRestartScript();
         var rollbackMessage = TailText(rollback.StandardOutput + rollback.StandardError, MaxRestartMessageChars);
-        var recovered = await ProbeAsync(config);
 
-        return new ModuleActivateResult(module, false, recovered, restart.ExitCode,
+        // The rollback restart needs the same grace period as the first one:
+        // Lampac recompiles every enabled module before the port answers.
+        var rollbackDeadline = DateTime.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 5, 120));
+        var recovered = false;
+        while (true)
+        {
+            if (await ProbeAsync(config))
+            {
+                recovered = true;
+                break;
+            }
+
+            if (DateTime.UtcNow >= rollbackDeadline)
+                break;
+
+            await Task.Delay(HealthPollInterval);
+        }
+
+        return new ModuleActivateResult(module, false, true, restart.ExitCode,
             recovered
-                ? "module broke Lampac startup and was rolled back; service is healthy again: " + rollbackMessage
-                : "module broke Lampac startup, rollback did not restore health; manual intervention needed: " +
+                ? "module broke Lampac startup, was disabled again, and Lampac is healthy: " + rollbackMessage
+                : "module was disabled again but Lampac is still unhealthy; manual intervention needed: " +
                   message + " / " + rollbackMessage);
     }
 
