@@ -120,11 +120,13 @@ public sealed partial class LampacTools
     [Description("Enable a module, run the safe restart and verify Lampac health; if the service " +
                 "does not come back healthy the module is disabled again and Lampac is restarted " +
                 "(automatic rollback). Requires write and restart permissions. A restart is refused " +
-                "while viewers are actively streaming; the module then stays enabled but unloaded.")]
+                "while viewers are actively streaming; the module then stays enabled but unloaded. " +
+                "The verify-and-rollback runs to completion on the server even if this call times " +
+                "out or the client disconnects; in that case re-check the outcome with lampac_status " +
+                "and lampac_module_read.")]
     public async Task<ModuleActivateResult> ModuleActivate(
         [Description("Module directory name")] string module,
-        [Description("Seconds to wait for Lampac health after the restart (default 30)")] int waitSeconds = 30,
-        CancellationToken cancellationToken = default)
+        [Description("Seconds to wait for Lampac health after the restart (default 30)")] int waitSeconds = 30)
     {
         if (!config.AllowWrite)
         {
@@ -156,10 +158,13 @@ public sealed partial class LampacTools
                 "restart refused (viewers are actively streaming); module is enabled but not loaded yet: " + message);
         }
 
+        // Deliberately not tied to any caller cancellation: a client that times
+        // out or disconnects must not abort the flow half-way, because the
+        // rollback half of activate has to run no matter what.
         var deadline = DateTime.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 5, 120));
         while (true)
         {
-            if (await ProbeAsync(config, cancellationToken))
+            if (await ProbeAsync(config))
             {
                 return new ModuleActivateResult(module, true, false, restart.ExitCode, message);
             }
@@ -167,14 +172,14 @@ public sealed partial class LampacTools
             if (DateTime.UtcNow >= deadline)
                 break;
 
-            await Task.Delay(HealthPollInterval, cancellationToken);
+            await Task.Delay(HealthPollInterval);
         }
 
         // Lampac did not come back healthy: roll the module back and restart again.
         modules.SetEnabled(module, false);
         var rollback = RunRestartScript();
         var rollbackMessage = TailText(rollback.StandardOutput + rollback.StandardError, MaxRestartMessageChars);
-        var recovered = await ProbeAsync(config, cancellationToken);
+        var recovered = await ProbeAsync(config);
 
         return new ModuleActivateResult(module, false, recovered, restart.ExitCode,
             recovered
@@ -209,12 +214,12 @@ public sealed partial class LampacTools
     }
 
     /// <summary>Any HTTP response (even an error status) means Lampac is up.</summary>
-    private static async Task<bool> ProbeAsync(LampacConfig config, CancellationToken cancellationToken)
+    private static async Task<bool> ProbeAsync(LampacConfig config)
     {
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-            await http.GetAsync(config.BaseUri, cancellationToken).ConfigureAwait(false);
+            await http.GetAsync(config.BaseUri).ConfigureAwait(false);
             return true;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or OperationCanceledException)
